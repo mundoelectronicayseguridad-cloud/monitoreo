@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Dashboard Sensores ThingSpeak</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<style>
+  body { font-family: Arial, sans-serif; background: #f4f4f9; display:flex; flex-direction:column; align-items:center; padding:20px;}
+  h1 { color:#333; margin-bottom:20px; }
+  .sensor-container { display:flex; flex-direction:column; gap:30px; width:90%; max-width:900px;}
+  .sensor-card { background:#fff; padding:20px; border-radius:12px; box-shadow:0 4px 8px rgba(0,0,0,0.1); transition:background 0.3s;}
+  .sensor-card.alert { background:#ffe6e6;}
+  .sensor-card h2 { margin:0 0 10px 0; font-size:22px; color:#444;}
+  .values { display:flex; justify-content:space-between; font-size:16px; margin-bottom:10px;}
+  canvas { margin-top:10px; }
+  button { margin-top:20px; padding:10px 20px; font-size:16px; border:none; background:#007bff; color:#fff; border-radius:8px; cursor:pointer;}
+  button:hover { background:#0056b3; }
+</style>
+</head>
+<body>
+
+<h1>Dashboard Sensores ThingSpeak</h1>
+
+<div class="sensor-container">
+  <div class="sensor-card" id="humedad-card">
+    <h2>Humedad</h2>
+    <div class="values">
+      <span>Crudo: <span id="hum-crudo">0</span></span>
+      <span>%: <span id="hum-pct">0</span></span>
+    </div>
+    <canvas id="humChart" height="120"></canvas>
+  </div>
+
+  <div class="sensor-card" id="uv-card">
+    <h2>UV</h2>
+    <div class="values">
+      <span>Crudo: <span id="uv-crudo">0</span></span>
+      <span>%: <span id="uv-pct">0</span></span>
+    </div>
+    <canvas id="uvChart" height="120"></canvas>
+  </div>
+
+  <div class="sensor-card" id="mq-card">
+    <h2>MQ135</h2>
+    <div class="values">
+      <span>Crudo: <span id="mq-crudo">0</span></span>
+      <span>%: <span id="mq-pct">0</span></span>
+    </div>
+    <canvas id="mqChart" height="120"></canvas>
+  </div>
+</div>
+
+<button id="exportCSV">Exportar Datos CSV</button>
+
+<script>
+const channelID = 3064933; // tu canal público
+const updateInterval = 15000; // 15 segundos
+const maxDataPoints = 50; // máximo de puntos en las gráficas
+let historial = [];
+
+// Función para crear gráfico
+function createChart(ctx, color) {
+  return new Chart(ctx, {
+    type:'line',
+    data:{ labels:[], datasets:[
+      {label:'Crudo', data:[], borderColor:color, fill:false, tension:0.3},
+      {label:'%', data:[], borderColor:'#000', fill:false, tension:0.3}
+    ]},
+    options:{ responsive:true, animation:false, plugins:{legend:{display:true}, tooltip:{mode:'index', intersect:false}}, scales:{y:{beginAtZero:true}} }
+  });
+}
+
+// Inicializar gráficos
+const humChart = createChart(document.getElementById('humChart').getContext('2d'),'#007bff');
+const uvChart  = createChart(document.getElementById('uvChart').getContext('2d'),'#00aa00');
+const mqChart  = createChart(document.getElementById('mqChart').getContext('2d'),'#6a0dad');
+
+// Funciones de color dinámico
+function colorHumedad(pct){ return `rgb(${Math.floor(255*pct/100)},0,${Math.floor(255*(1-pct/100))})`; }
+function colorUV(pct){ return `rgb(${Math.floor(255*pct/100)},${Math.floor(255*(1-pct/100))},0)`; }
+function colorMQ(pct){ return `rgb(${Math.floor(170*(pct/100))},0,${Math.floor(255*(pct/100))})`; }
+
+async function actualizarDatos(){
+  try{
+    const url = `https://api.thingspeak.com/channels/${channelID}/feeds.json?results=1`;
+    const response = await fetch(url);
+    const data = await response.json();
+    const feed = data.feeds[0];
+
+    const humCrudo = parseInt(feed.field4)||0;
+    const uvCrudo  = parseInt(feed.field5)||0;
+    const mqCrudo  = parseInt(feed.field6)||0;
+
+    const humPct = parseInt(feed.field1)||0;
+    const uvPct  = parseInt(feed.field2)||0;
+    const mqPct  = parseInt(feed.field3)||0;
+
+    // Actualizar valores en pantalla
+    document.getElementById('hum-crudo').textContent = humCrudo;
+    document.getElementById('hum-pct').textContent   = humPct;
+    document.getElementById('uv-crudo').textContent  = uvCrudo;
+    document.getElementById('uv-pct').textContent    = uvPct;
+    document.getElementById('mq-crudo').textContent  = mqCrudo;
+    document.getElementById('mq-pct').textContent    = mqPct;
+
+    const now = new Date().toLocaleTimeString();
+
+    function agregarDatos(chart, crudo, pct, cardId, colorFunc, alerta=false){
+      chart.data.labels.push(now);
+      chart.data.datasets[0].data.push(crudo);
+      chart.data.datasets[1].data.push(pct);
+
+      if(chart.data.labels.length>maxDataPoints){
+        chart.data.labels.shift();
+        chart.data.datasets[0].data.shift();
+        chart.data.datasets[1].data.shift();
+      }
+
+      chart.data.datasets[0].borderColor = colorFunc(pct);
+      chart.data.datasets[1].borderColor = colorFunc(pct);
+
+      // Activar alerta visual si pct <=0 y es Humedad
+      document.getElementById(cardId).classList.toggle('alert', alerta);
+
+      chart.update();
+    }
+
+    agregarDatos(humChart, humCrudo, humPct, 'humedad-card', colorHumedad, humPct<=0);
+    agregarDatos(uvChart, uvCrudo, uvPct, 'uv-card', colorUV);
+    agregarDatos(mqChart, mqCrudo, mqPct, 'mq-card', colorMQ);
+
+    historial.push({ tiempo: now, humCrudo, humPct, uvCrudo, uvPct, mqCrudo, mqPct });
+    if(historial.length>maxDataPoints) historial.shift();
+
+  } catch(err){ console.error('Error al obtener datos:', err); }
+}
+
+// Exportar CSV
+document.getElementById('exportCSV').addEventListener('click',()=>{
+  let csv='Tiempo,Hum Crudo,Hum %,UV Crudo,UV %,MQ Crudo,MQ %\n';
+  historial.forEach(d=>{
+    csv+=`${d.tiempo},${d.humCrudo},${d.humPct},${d.uvCrudo},${d.uvPct},${d.mqCrudo},${d.mqPct}\n`;
+  });
+  const blob=new Blob([csv],{type:'text/csv'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a'); a.href=url; a.download='datos_sensores.csv'; a.click();
+  URL.revokeObjectURL(url);
+});
+
+// Iniciar actualización automática
+actualizarDatos();
+setInterval(actualizarDatos, updateInterval);
+</script>
+</body>
+</html>
